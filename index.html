@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>ゴジラマッピング</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, 'Helvetica Neue', Arial, sans-serif; background: #f5f5f5; color: #222; padding: 12px; max-width: 800px; margin: 0 auto; -webkit-user-select: none; user-select: none; }
+  h1 { font-size: 18px; font-weight: 700; margin-bottom: 12px; }
+  .controls { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 8px 16px; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn-active { background: #222; color: #fff; }
+  .btn-inactive { background: #e0e0e0; color: #666; }
+  .btn-save { background: #2E7D32; color: #fff; }
+  .btn-small { padding: 6px 12px; font-size: 12px; border: 1px solid #ccc; background: #fff; color: #666; border-radius: 6px; cursor: pointer; }
+  .name-input { padding: 10px 14px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; flex: 1; min-width: 120px; }
+  .godzilla-btns { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 10px; }
+  .gz-btn { width: 44px; height: 44px; border-radius: 10px; border: 3px solid transparent; color: #fff; font-size: 18px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .gz-btn.selected { border-color: #222; outline: 2px solid #999; outline-offset: 2px; }
+  .gz-btn.placed { opacity: 0.45; }
+  .info { font-size: 13px; color: #888; margin-bottom: 8px; }
+  .map-wrapper { position: relative; }
+  .axis-label { font-size: 11px; font-weight: 600; color: #999; text-align: center; padding: 4px 0; }
+  .axis-label-side { writing-mode: vertical-rl; text-orientation: mixed; font-size: 10px; font-weight: 600; color: #999; white-space: nowrap; padding: 0 3px; }
+  .map-row { display: flex; align-items: center; }
+  .map-area { flex: 1; aspect-ratio: 4/3; background: #fff; border: 1px solid #ddd; border-radius: 8px; position: relative; overflow: hidden; touch-action: none; }
+  .grid-line-v { position: absolute; top: 0; bottom: 0; width: 1px; background: #ddd; }
+  .grid-line-h { position: absolute; left: 0; right: 0; height: 1px; background: #ddd; }
+  .marker { position: absolute; border-radius: 50%; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; cursor: grab; border: 2px solid rgba(255,255,255,0.85); transition: box-shadow 0.15s; }
+  .marker:active { cursor: grabbing; }
+  .marker-input { width: 36px; height: 36px; font-size: 15px; box-shadow: 0 2px 8px rgba(0,0,0,0.3); z-index: 2; }
+  .marker-overlay { width: 26px; height: 26px; font-size: 12px; opacity: 0.75; box-shadow: 0 1px 4px rgba(0,0,0,0.2); z-index: 2; }
+  .marker-overlay:hover { opacity: 1; transform: scale(1.3); z-index: 10; }
+  .legend { margin-top: 14px; padding: 10px 12px; background: #fff; border-radius: 8px; border: 1px solid #ddd; }
+  .legend-title { font-size: 12px; font-weight: 600; color: #888; margin-bottom: 6px; }
+  .legend-names { display: flex; flex-wrap: wrap; gap: 5px; }
+  .legend-name { font-size: 12px; padding: 2px 8px; background: #f0f0f0; border-radius: 4px; }
+  .empty { margin-top: 24px; text-align: center; color: #bbb; font-size: 14px; }
+  .saved-msg { color: #2E7D32; font-weight: 600; font-size: 13px; }
+  .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
+  .tooltip { position: absolute; background: rgba(0,0,0,0.8); color: #fff; padding: 3px 8px; border-radius: 4px; font-size: 11px; pointer-events: none; white-space: nowrap; z-index: 20; transform: translateX(-50%); }
+</style>
+</head>
+<body>
+
+<div class="header-row">
+  <h1>同じゴジラなのに、なぜちがって見えるのか</h1>
+  <div class="controls">
+    <button class="btn" id="btnInput" onclick="setMode('input')">入力</button>
+    <button class="btn" id="btnOverlay" onclick="setMode('overlay')">全員表示（<span id="countDisplay">0</span>人）</button>
+  </div>
+</div>
+
+<div id="inputPanel"></div>
+<div id="filterPanel" style="display:none"></div>
+
+<div class="map-wrapper">
+  <div class="axis-label">味方・ヒーローに見える ▲</div>
+  <div class="map-row">
+    <div class="axis-label-side">かわいい・親しみやすい ◀</div>
+    <div class="map-area" id="mapArea">
+      <div class="grid-line-v" style="left:25%;opacity:0.3"></div>
+      <div class="grid-line-v" style="left:50%;opacity:0.6"></div>
+      <div class="grid-line-v" style="left:75%;opacity:0.3"></div>
+      <div class="grid-line-h" style="top:25%;opacity:0.3"></div>
+      <div class="grid-line-h" style="top:50%;opacity:0.6"></div>
+      <div class="grid-line-h" style="top:75%;opacity:0.3"></div>
+      <div id="markersContainer"></div>
+    </div>
+    <div class="axis-label-side">こわい・近づきにくい ▶</div>
+  </div>
+  <div class="axis-label">▼ 災害・人間の力をこえたものに見える</div>
+</div>
+
+<div id="legendPanel"></div>
+
+<script>
+// ★★★ ここにFirebaseの設定を貼り付ける ★★★
+const firebaseConfig = {
+  apiKey: "AIzaSyAaflMbkXkOfeL2DIhKorqeB5-ZIdTpJ8s",
+  authDomain: "godzilla-mapping.firebaseapp.com",
+  databaseURL: "https://godzilla-mapping-default-rtdb.firebaseio.com",
+  projectId: "godzilla-mapping",
+  storageBucket: "godzilla-mapping.firebasestorage.app",
+  messagingSenderId: "443301959479",
+  appId: "1:443301959479:web:1d7eeae6f9556fa827acb2",
+  measurementId: "G-SVCWQPFGGC"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+const COLORS = ["#E53935","#F57C00","#2E7D32","#1565C0","#7B1FA2","#4E342E","#37474F"];
+const LABELS = ["①","②","③","④","⑤","⑥","⑦"];
+
+let mode = "input";
+let userName = "";
+let nameConfirmed = false;
+let selectedGZ = null;
+let placements = {};
+let allData = {};
+let highlightNum = null;
+let dragTarget = null;
+let savedTimeout = null;
+
+const mapArea = document.getElementById("mapArea");
+const markersContainer = document.getElementById("markersContainer");
+
+// Firebase listener
+db.ref("placements").on("value", snap => {
+  allData = snap.val() || {};
+  document.getElementById("countDisplay").textContent = Object.keys(allData).length;
+  if (mode === "overlay") renderOverlay();
+});
+
+function setMode(m) {
+  mode = m;
+  document.getElementById("btnInput").className = "btn " + (m === "input" ? "btn-active" : "btn-inactive");
+  document.getElementById("btnOverlay").className = "btn " + (m === "input" ? "btn-inactive" : "btn-active");
+  document.getElementById("filterPanel").style.display = m === "overlay" ? "block" : "none";
+  if (m === "input") renderInput();
+  else renderOverlay();
+}
+
+function renderInput() {
+  const panel = document.getElementById("inputPanel");
+  if (!nameConfirmed) {
+    panel.innerHTML = `
+      <div class="controls">
+        <input class="name-input" id="nameField" placeholder="名前を入力" value="${userName}">
+        <button class="btn btn-active" onclick="confirmName()">決定</button>
+      </div>`;
+    document.getElementById("nameField").addEventListener("keydown", e => { if (e.key === "Enter") confirmName(); });
+  } else {
+    const placedCount = Object.keys(placements).length;
+    let btns = LABELS.map((l, i) => {
+      let cls = "gz-btn";
+      if (selectedGZ === i) cls += " selected";
+      if (placements[i]) cls += " placed";
+      return `<button class="${cls}" style="background:${COLORS[i]}" onclick="selectGZ(${i})">${l}</button>`;
+    }).join("");
+    panel.innerHTML = `
+      <div class="info" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+        <span>${userName}さん — 番号を選んでマップをタップ</span>
+        <span style="display:flex;gap:6px">
+          <button class="btn btn-save" onclick="saveData()" id="saveBtn">保存（${placedCount}/7）</button>
+          <button class="btn-small" onclick="changeName()">別の人</button>
+        </span>
+      </div>
+      <div class="godzilla-btns">${btns}</div>`;
+  }
+  renderMarkers();
+  document.getElementById("legendPanel").innerHTML = "";
+  renderFilterPanel();
+}
+
+function renderFilterPanel() {
+  if (mode !== "overlay") return;
+  let btns = LABELS.map((l, i) => {
+    let border = highlightNum === i ? "3px solid #222" : "2px solid transparent";
+    return `<button class="gz-btn" style="background:${COLORS[i]};border:${border};width:38px;height:38px;font-size:16px" onclick="toggleHighlight(${i})">${l}</button>`;
+  }).join("");
+  document.getElementById("filterPanel").innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="godzilla-btns" style="margin:0">${btns}
+        <button class="btn-small" onclick="toggleHighlight(null)">全部</button>
+      </div>
+      <button class="btn-small" style="color:#c00;border-color:#c00" onclick="resetAll()">全データ削除</button>
+    </div>`;
+}
+
+function confirmName() {
+  const field = document.getElementById("nameField");
+  if (!field || !field.value.trim()) return;
+  userName = field.value.trim();
+  nameConfirmed = true;
+  selectedGZ = 0;
+  if (allData[userName]) placements = JSON.parse(JSON.stringify(allData[userName]));
+  else placements = {};
+  renderInput();
+}
+
+function changeName() {
+  userName = "";
+  nameConfirmed = false;
+  selectedGZ = null;
+  placements = {};
+  renderInput();
+}
+
+function selectGZ(n) { selectedGZ = n; renderInput(); }
+
+function toggleHighlight(n) { highlightNum = n; renderOverlay(); renderFilterPanel(); }
+
+async function saveData() {
+  if (!userName || Object.keys(placements).length === 0) return;
+  await db.ref("placements/" + userName).set(placements);
+  const btn = document.getElementById("saveBtn");
+  if (btn) { btn.textContent = "✓ 保存しました"; btn.style.background = "#1B5E20"; }
+  clearTimeout(savedTimeout);
+  savedTimeout = setTimeout(() => { if (btn) { btn.textContent = `保存（${Object.keys(placements).length}/7）`; btn.style.background = "#2E7D32"; } }, 2000);
+}
+
+async function resetAll() {
+  if (!confirm("全員のデータを削除します。よろしいですか？")) return;
+  await db.ref("placements").remove();
+  allData = {};
+  placements = {};
+  renderOverlay();
+}
+
+function getCoords(e) {
+  const rect = mapArea.getBoundingClientRect();
+  let cx, cy;
+  if (e.touches) { cx = e.touches[0].clientX; cy = e.touches[0].clientY; }
+  else { cx = e.clientX; cy = e.clientY; }
+  return {
+    x: Math.max(0, Math.min(1, (cx - rect.left) / rect.width)),
+    y: Math.max(0, Math.min(1, (cy - rect.top) / rect.height))
+  };
+}
+
+mapArea.addEventListener("click", e => {
+  if (mode !== "input" || !nameConfirmed || selectedGZ === null || dragTarget !== null) return;
+  if (e.target.classList.contains("marker")) return;
+  const c = getCoords(e);
+  placements[selectedGZ] = c;
+  autoAdvance();
+  renderInput();
+});
+
+mapArea.addEventListener("touchstart", e => {
+  if (mode !== "input" || !nameConfirmed || selectedGZ === null) return;
+  if (e.target.classList.contains("marker")) return;
+  const c = getCoords(e);
+  placements[selectedGZ] = c;
+  autoAdvance();
+  renderInput();
+}, { passive: true });
+
+function autoAdvance() {
+  if (selectedGZ === null) return;
+  for (let i = selectedGZ + 1; i < 7; i++) { if (!placements[i]) { selectedGZ = i; return; } }
+  for (let i = 0; i < selectedGZ; i++) { if (!placements[i]) { selectedGZ = i; return; } }
+  selectedGZ = null;
+}
+
+function startDrag(e, num) {
+  if (mode !== "input") return;
+  e.stopPropagation();
+  e.preventDefault();
+  dragTarget = num;
+}
+
+document.addEventListener("mousemove", e => {
+  if (dragTarget === null) return;
+  placements[dragTarget] = getCoords(e);
+  renderMarkers();
+});
+
+document.addEventListener("touchmove", e => {
+  if (dragTarget === null) return;
+  placements[dragTarget] = getCoords(e);
+  renderMarkers();
+}, { passive: false });
+
+document.addEventListener("mouseup", () => { dragTarget = null; });
+document.addEventListener("touchend", () => { dragTarget = null; });
+
+function renderMarkers() {
+  markersContainer.innerHTML = "";
+  if (mode === "input") {
+    Object.entries(placements).forEach(([num, pos]) => {
+      const el = document.createElement("div");
+      el.className = "marker marker-input";
+      el.style.background = COLORS[num];
+      el.style.left = `calc(${pos.x * 100}% - 18px)`;
+      el.style.top = `calc(${pos.y * 100}% - 18px)`;
+      el.textContent = LABELS[num];
+      el.addEventListener("mousedown", e => startDrag(e, parseInt(num)));
+      el.addEventListener("touchstart", e => startDrag(e, parseInt(num)), { passive: false });
+      markersContainer.appendChild(el);
+    });
+  }
+}
+
+function renderOverlay() {
+  markersContainer.innerHTML = "";
+  document.getElementById("inputPanel").innerHTML = "";
+  const students = Object.keys(allData);
+  if (students.length === 0) {
+    document.getElementById("legendPanel").innerHTML = `<div class="empty">まだデータがありません。「入力」モードでゴジラを配置してください。</div>`;
+    return;
+  }
+  students.forEach(student => {
+    const sp = allData[student];
+    if (!sp) return;
+    Object.entries(sp).forEach(([num, pos]) => {
+      const n = parseInt(num);
+      if (highlightNum !== null && highlightNum !== n) return;
+      const el = document.createElement("div");
+      el.className = "marker marker-overlay";
+      el.style.background = COLORS[n];
+      el.style.left = `calc(${pos.x * 100}% - 13px)`;
+      el.style.top = `calc(${pos.y * 100}% - 13px)`;
+      el.textContent = LABELS[n];
+      el.addEventListener("mouseenter", e => showTooltip(e, `${student}: ${LABELS[n]}`));
+      el.addEventListener("mouseleave", hideTooltip);
+      el.addEventListener("touchstart", e => { e.preventDefault(); showTooltip(e, `${student}: ${LABELS[n]}`); setTimeout(hideTooltip, 2000); }, { passive: false });
+      markersContainer.appendChild(el);
+    });
+  });
+  document.getElementById("legendPanel").innerHTML = `
+    <div class="legend">
+      <div class="legend-title">回答者（${students.length}人）</div>
+      <div class="legend-names">${students.map(n => `<span class="legend-name">${n}</span>`).join("")}</div>
+    </div>`;
+  renderFilterPanel();
+}
+
+function showTooltip(e, text) {
+  hideTooltip();
+  const tt = document.createElement("div");
+  tt.className = "tooltip";
+  tt.id = "tooltip";
+  tt.textContent = text;
+  const rect = mapArea.getBoundingClientRect();
+  const target = e.target.getBoundingClientRect();
+  tt.style.left = (target.left - rect.left + target.width / 2) + "px";
+  tt.style.top = (target.top - rect.top - 24) + "px";
+  markersContainer.appendChild(tt);
+}
+
+function hideTooltip() {
+  const tt = document.getElementById("tooltip");
+  if (tt) tt.remove();
+}
+
+// Init
+setMode("input");
+</script>
+</body>
+</html>
